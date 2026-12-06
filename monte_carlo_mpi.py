@@ -1,11 +1,3 @@
-#!/usr/bin/env python3
-"""Distributed Monte Carlo integration using MPI and a Master-Worker model.
-
-Estimate I(x) = integral_0^x sin(t) dt with independent random samples.
-Run with, for example:
-    mpiexec -n 4 python monte_carlo_mpi.py 2.0 100000 --seed 42
-"""
-
 from __future__ import annotations
 
 import argparse
@@ -54,13 +46,11 @@ def main() -> int:
     args = parse_args()
     worker_count = process_count - 1
 
-    # Rank 0 chooses a seed when the user does not provide one; all ranks receive it.
     base_seed = args.seed if rank == 0 and args.seed is not None else None
     if rank == 0 and base_seed is None:
         base_seed = secrets.randbits(64)
     base_seed = comm.bcast(base_seed, root=0)
 
-    # Synchronize before timing the end-to-end Master-Worker execution.
     comm.Barrier()
 
     if rank == 0:
