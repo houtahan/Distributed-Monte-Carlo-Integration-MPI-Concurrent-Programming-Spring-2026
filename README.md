@@ -2,9 +2,9 @@
 
 A Python implementation of Monte Carlo numerical integration using the Message Passing Interface (MPI) and a Master–Worker architecture. The program estimates
 
-\[
-I(x)=\int_0^x \sin(t)\,dt=1-\cos(x)
-\]
+$$
+I(x)=\int_0^x \sin(t)\,dt = 1-\cos(x)
+$$
 
 by distributing independent random samples among MPI worker processes and collecting their partial sums at a master process.
 
@@ -44,17 +44,18 @@ by distributing independent random samples among MPI worker processes and collec
 
 ## Mathematical formulation
 
-For independent samples \(U_i\sim\mathcal U(0,x)\) with \(x>0\), the estimator is
+For independent samples $U_i \sim \mathcal{U}(0,x)$ with $x>0$, the estimator is
 
-\[
-\widehat I_N(x)=\frac{x}{N}\sum_{i=1}^{N}\sin(U_i).
-\]
+$$
+\widehat{I}_N(x)=\frac{x}{N}\sum_{i=1}^{N}\sin(U_i).
+$$
 
-It is unbiased, and its standard error decreases on the order of \(N^{-1/2}\). The exact integral is used to calculate the absolute error:
+It is unbiased, and its standard error decreases at the order of $N^{-1/2}$. The exact integral is known, allowing us to calculate the absolute error:
 
-\[
-\varepsilon=\left|\widehat I_N(x)-(1-\cos x)\right|.
-\]
+$$
+\varepsilon =
+\left|\widehat{I}_N(x)-(1-\cos x)\right|.
+$$
 
 The implementation also supports finite negative values of `x`, using the signed interval convention of the definite integral.
 
