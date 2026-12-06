@@ -1,0 +1,268 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[margin=1in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{float}
+\usepackage{caption}
+\usepackage{xcolor}
+\usepackage{hyperref}
+\usepackage{enumitem}
+\usepackage{fancyhdr}
+\usepackage{listings}
+\usepackage{setspace}
+\usepackage{titlesec}
+
+\definecolor{navy}{HTML}{17324D}
+\definecolor{teal}{HTML}{167D8D}
+\definecolor{lightgray}{HTML}{F3F5F7}
+\definecolor{codegray}{HTML}{4B5563}
+\hypersetup{colorlinks=true,linkcolor=navy,urlcolor=teal,citecolor=navy,pdftitle={Distributed Monte Carlo Integration Using MPI},pdfauthor={Houtan Tahanha}}
+\graphicspath{{figures/}}
+\setstretch{1.08}
+\setlength{\parskip}{3pt}
+\setlength{\parindent}{0pt}
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\small Distributed Monte Carlo Integration Using MPI}
+\fancyhead[R]{\small Parallel and Distributed Computing}
+\fancyfoot[C]{\thepage}
+\renewcommand{\headrulewidth}{0.4pt}
+\titleformat{\section}{\Large\bfseries\color{navy}}{\thesection}{0.7em}{}
+\titleformat{\subsection}{\large\bfseries\color{teal}}{\thesubsection}{0.7em}{}
+
+\lstset{
+  basicstyle=\ttfamily\small,
+  keywordstyle=\color{navy}\bfseries,
+  commentstyle=\color{codegray}\itshape,
+  stringstyle=\color{teal},
+  breaklines=true,
+  frame=single,
+  rulecolor=\color{lightgray},
+  backgroundcolor=\color{lightgray},
+  showstringspaces=false
+}
+
+\title{\vspace{-1.2cm}\Huge\bfseries\color{navy} Distributed Monte Carlo Integration Using MPI\\[0.35em]
+\Large\normalfont A Master--Worker Implementation in Python}
+\author{Houtan Tahanha\\[0.3em]\normalsize Parallel and Distributed Computing Project}
+\date{\today}
+
+\begin{document}
+\maketitle
+\vspace{-0.5cm}
+\begin{center}
+\color{teal}\rule{0.82\linewidth}{1.2pt}
+\end{center}
+
+\begin{abstract}
+This project implements Monte Carlo numerical integration using Python and the Message Passing Interface (MPI). The target integral is $I(x)=\int_0^x\sin(t)\,dt$, whose exact value is $1-\cos(x)$. A Master--Worker architecture distributes independent random samples among worker processes, gathers their partial sums, and computes a global estimate. The updated implementation was validated with ten passing unit tests and fifteen successful MPI executions: five repetitions each with 2, 4, and 8 total processes. For one million samples, the seven-worker configuration achieved a median elapsed time of 0.079328 seconds and a 4.31$\times$ relative speedup over the one-worker MPI baseline. The report presents the repeated-run timing variation, numerical accuracy, reproducibility, and limitations of the benchmark methodology.
+\end{abstract}
+
+\textbf{Keywords:} Monte Carlo integration, MPI, mpi4py, Master--Worker, parallel computing, speedup, scalability
+
+\tableofcontents
+\newpage
+
+\section{Introduction}
+Numerical integration is a common task in scientific computing. Monte Carlo methods approximate an integral by evaluating a function at randomly sampled points. Their main parallel advantage is that individual samples are independent: workers can generate and evaluate separate subsets without communicating during the sampling loop.
+
+This project uses MPI through the \texttt{mpi4py} package. Rank 0 acts as the Master and coordinates the work; all remaining ranks act as Workers. The Master partitions the global sample count, sends each Worker its task, receives partial sums, and computes the final estimate. The project investigates both numerical accuracy and the effect of worker count on execution time.
+
+\section{Mathematical formulation}
+The target integral is
+\begin{equation}
+  I(x)=\int_0^x \sin(t)\,dt=\left[-\cos(t)\right]_0^x=1-\cos(x).
+  \label{eq:integral}
+\end{equation}
+For $x>0$, let $U_1,\ldots,U_N$ be independent samples from the uniform distribution on $[0,x]$. Since the density is $1/x$,
+\begin{equation}
+  \mathbb{E}[\sin(U_i)] = \frac{1}{x}\int_0^x\sin(t)\,dt.
+\end{equation}
+Therefore, an unbiased Monte Carlo estimator is
+\begin{equation}
+  \widehat I_N(x)=\frac{x}{N}\sum_{i=1}^{N}\sin(U_i).
+  \label{eq:estimator}
+\end{equation}
+The exact value in Equation~\ref{eq:integral} allows the absolute error to be measured as
+\begin{equation}
+  \varepsilon_N=\left|\widehat I_N(x)-(1-\cos(x))\right|.
+  \label{eq:error}
+\end{equation}
+The estimator is unbiased and its standard error decreases proportionally to $N^{-1/2}$ under the usual independent-sampling assumptions. This describes the expected convergence rate; it does not imply that the error must decrease monotonically in every individual run.
+
+\section{Parallel design and implementation}
+\subsection{Master--Worker architecture}
+For $P$ total MPI processes, rank 0 is the Master and $W=P-1$ processes are Workers. The Master divides $N$ samples as evenly as possible. Let
+\begin{equation}
+  q=\left\lfloor\frac{N}{W}\right\rfloor,\qquad r=N\bmod W.
+\end{equation}
+The first $r$ Workers receive $q+1$ samples, and the remaining Workers receive $q$ samples. Thus, the local sample counts sum exactly to $N$ and differ by at most one.
+
+Each Worker receives the integration limit, its local sample count, and a rank-specific random seed. It generates its local samples, accumulates $\sum\sin(U_i)$, and returns the partial sum and processed count. The Master adds the partial sums and verifies that the total processed count equals the requested global count before computing Equation~\ref{eq:estimator}.
+
+\subsection{Timing}
+The reported elapsed time is measured by the Master using \texttt{MPI.Wtime()}, beginning before task distribution and ending after all worker results have been received and the estimate has been calculated. It therefore includes task dispatch, worker computation, result collection, and Master-side aggregation. The Master does not perform sampling computations in this design.
+
+\subsection{Portfolio implementation improvements}
+The original assignment implementation used a compact script with global-scope execution and time-based worker seeds. The portfolio version keeps the same Master--Worker algorithm while improving maintainability and reproducibility:
+\begin{itemize}[leftmargin=1.5em]
+  \item sample partitioning, local accumulation, and estimate calculation are separated into testable helper functions;
+  \item invalid non-finite integration limits and non-positive sample counts are rejected;
+  \item a user-supplied \texttt{--seed} makes runs reproducible, while the default seed is generated by the Master and shared with all ranks;
+  \item each Worker uses a separate pseudo-random generator initialized from a rank-specific seed;
+  \item the Master checks that the returned local counts sum to the requested global sample count;
+  \item unit tests cover balanced partitioning, remainder handling, deterministic seeds, and estimator validation.
+\end{itemize}
+These changes improve the software quality of the portfolio version; they do not retroactively change the historical measurements reported in the submitted assignment.
+
+\section{Experimental results}
+\subsection{Environment and methodology}
+The portfolio implementation was executed on the user's Windows computer using Python 3.12, \texttt{mpi4py} 4.1.2, and Microsoft MPI 10.1.12498.52. The CPU model and physical/logical core counts were not recorded and are therefore not inferred in this report.
+
+The fresh benchmark used $x=2.0$, $N=1{,}000{,}000$ samples, and base seed 42. The program was executed five times for each of three configurations: 2, 4, and 8 total MPI processes. Rank 0 was the Master, so these configurations used 1, 3, and 7 Workers respectively. The same seed and process count produced identical numerical estimates across the five repetitions, while elapsed times varied.
+
+The Master starts its timer with \texttt{MPI.Wtime()} after all processes have passed an MPI barrier and immediately before task distribution. The measured interval includes task dispatch, Worker computation, result collection, and Master-side aggregation. It excludes process launch, Python startup, MPI initialization, and the initial barrier. The median of five elapsed times is used as the representative time; the full raw observations are included in \texttt{results/benchmark\_runs.csv}.
+
+For $x=2$, the analytical result is
+\begin{equation}
+  I(2)=1-\cos(2)\approx 1.4161468365471424.
+\end{equation}
+
+\subsection{Repeated-run timing results}
+Table~\ref{tab:new-timing} summarizes the five-run measurements. The minimum and maximum are included to show the observed timing range; they are not confidence intervals.
+
+\begin{table}[H]
+\centering
+\caption{Fresh MPI benchmark: $N=1{,}000{,}000$, $x=2.0$, five runs per configuration.}
+\label{tab:new-timing}
+\small
+\begin{tabular}{r r r r r r}
+\toprule
+MPI processes & Workers & Median (s) & Min (s) & Max (s) & Sample SD (s)\\
+\midrule
+2 & 1 & 0.342206 & 0.336049 & 0.352926 & 0.006699\\
+4 & 3 & 0.119327 & 0.113809 & 0.121110 & 0.002811\\
+8 & 7 & 0.079328 & 0.072055 & 0.080096 & 0.003402\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.82\linewidth]{execution_time.png}
+\caption{Median elapsed time for five runs. Error bars show the observed minimum-to-maximum range.}
+\label{fig:time}
+\end{figure}
+
+The median time decreases from 0.342206 seconds with one Worker to 0.079328 seconds with seven Workers. This corresponds to a 76.82\% reduction in median elapsed time relative to the one-Worker MPI configuration. The improvement is substantial, although it is not linear as the Worker count increases.
+
+\subsection{Relative speedup and worker efficiency}
+The experiments do not include a separate sequential implementation. The baseline is the two-process MPI configuration (one Master and one Worker). Therefore, the speedup reported here is relative MPI speedup, not conventional speedup against a serial program. For $W$ Workers, it is defined as
+\begin{equation}
+  S_W=\frac{T_{1W}}{T_W},
+  \label{eq:speedup}
+\end{equation}
+where $T_{1W}$ is the median time for the one-Worker MPI baseline and $T_W$ is the median time for a configuration with $W$ Workers. Worker-normalized efficiency is
+\begin{equation}
+  E_W=\frac{S_W}{W}\times 100\%.
+  \label{eq:efficiency}
+\end{equation}
+
+\begin{table}[H]
+\centering
+\caption{Relative MPI speedup and worker-normalized efficiency, computed from median times.}
+\label{tab:new-speedup}
+\small
+\begin{tabular}{r r r r}
+\toprule
+MPI processes & Workers & Relative speedup & Worker efficiency\\
+\midrule
+2 & 1 & 1.00$\times$ & 100.00\%\\
+4 & 3 & 2.87$\times$ & 95.59\%\\
+8 & 7 & 4.31$\times$ & 61.63\%\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.82\linewidth]{relative_speedup.png}
+\caption{Relative speedup against the one-Worker MPI baseline. The dashed line is an ideal linear reference.}
+\label{fig:speedup}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.82\linewidth]{worker_efficiency.png}
+\caption{Worker-normalized efficiency calculated using Equation~\ref{eq:efficiency}.}
+\label{fig:efficiency}
+\end{figure}
+
+The seven-Worker configuration achieves a relative speedup of 4.31$\times$ compared with one Worker. Efficiency falls from 95.59\% at three Workers to 61.63\% at seven Workers, indicating diminishing returns. Task distribution, result collection, Master-side coordination, operating-system scheduling, and hardware contention can all contribute to this behavior. Since the CPU model and core count were not recorded, the results should be interpreted as measurements from one machine rather than a general scaling guarantee.
+
+\subsection{Numerical accuracy and reproducibility}
+Table~\ref{tab:new-accuracy} reports the numerical result for each process count. Each of the five repetitions for a given configuration returned the same approximation and absolute error because the base seed and process count were fixed. Changing the process count changes the sample partition and worker-specific random streams, so the estimates differ across configurations.
+
+\begin{table}[H]
+\centering
+\caption{Numerical estimates for one million samples and $x=2.0$.}
+\label{tab:new-accuracy}
+\small
+\begin{tabular}{r r r r}
+\toprule
+MPI processes & Approximation & Exact value & Absolute error\\
+\midrule
+2 & 1.417340893445 & 1.416146836547 & 0.0011940568982\\
+4 & 1.416579518996 & 1.416146836547 & 0.0004326824487\\
+8 & 1.416660981739 & 1.416146836547 & 0.0005141451916\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.82\linewidth]{accuracy_error.png}
+\caption{Absolute error for each process configuration. Monte Carlo error is stochastic and need not decrease monotonically with Worker count.}
+\label{fig:accuracy}
+\end{figure}
+
+The four-process run has the smallest error in this experiment. The eight-process estimate has a slightly larger error, which is not evidence of an implementation defect: Monte Carlo estimates fluctuate with the sampled points, and increasing the number of Workers does not guarantee a monotonic reduction in error when the total sample count is fixed.
+
+\subsection{Historical assignment results}
+The original assignment report also included a sample-count experiment and a one-run scaling experiment. Those measurements are preserved in the repository as historical data in \texttt{results/original\_assignment\_accuracy.csv} and \texttt{results/original\_assignment\_scaling.csv}. They are not combined with the fresh portfolio benchmark because they were collected using the earlier implementation, different sample counts, and no documented repeated trials.
+
+\section{Complexity and limitations}
+The total number of function evaluations is $N$, so the computational work is $O(N)$. With $W$ Workers and balanced partitioning, each Worker performs approximately $O(N/W)$ work. The Master sends one small task message to each Worker and receives one result message from each Worker, giving $O(W)$ messages at the application level.
+
+The design is intentionally simple and demonstrates task decomposition and message passing. Its limitations include:
+\begin{itemize}[leftmargin=1.5em]
+  \item the Master does not contribute to numerical sampling;
+  \item the reported speedup uses a one-worker MPI baseline rather than a sequential baseline;
+  \item the fresh benchmark uses five repetitions per configuration, but only three process counts and one sample count were tested;
+  \item the CPU model, physical/logical core counts, and memory configuration were not recorded, although the operating system and MPI software version are documented;
+  \item Python-level random-number generation and scalar function evaluation may limit throughput for larger workloads.
+\end{itemize}
+
+Future work could add and benchmark a sequential reference implementation, test additional Worker counts and sample sizes, compare alternative collective communication patterns, and measure performance across multiple hardware configurations.
+
+\section{Testing and reproducibility}
+The repository includes unit tests for the pure-Python helper functions. They can be run without starting MPI:
+\begin{lstlisting}[language=bash]
+python -m unittest discover -s tests -v
+\end{lstlisting}
+A reproducible MPI run can be launched with an explicit seed:
+\begin{lstlisting}[language=bash]
+mpiexec -n 4 python monte_carlo_mpi.py 2.0 100000 --seed 42
+\end{lstlisting}
+The full MPI program requires an MPI runtime and \texttt{mpi4py}. On the user's Windows computer, all ten helper unit tests passed and the full MPI program completed five runs each with 2, 4, and 8 processes. The fresh benchmark results in this report are based on those user-provided execution logs.
+
+\section{Conclusion}
+This project demonstrates MPI-based Monte Carlo integration using a Master--Worker design. The fresh repeated-run measurements show that additional Workers reduce median elapsed time for the tested configurations. Seven Workers achieved a 4.31$\times$ relative speedup over the one-Worker MPI baseline. Because no separate sequential implementation was benchmarked, this is reported as relative MPI scaling rather than conventional serial speedup. The portfolio implementation retains the original architecture and adds input validation, reproducible rank-specific random streams, modular helper functions, and unit tests.
+
+\end{document}
